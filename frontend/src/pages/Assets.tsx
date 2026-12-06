@@ -9,6 +9,13 @@ interface Liability { id: string; name: string; kind: string; outstanding_amount
 interface Investment { id: string; name: string; asset_type: string; units?: string | number | null; purchase_price?: string | number | null; current_price: string | number; invested: string | number; current_value: string | number; gain: string | number; purchase_date?: string | null }
 interface NetWorth { accounts: string | number; assets: string | number; investments: string | number; total_assets: string | number; liabilities: string | number; net_worth: string | number }
 
+// One row of the Investments panel: either an investment-kind Asset (created
+// by the dialog box, e.g. "bought Apple stocks") or a record from the
+// separate investments table (created by the panel's own "Add investment").
+type InvestmentRow =
+  | { id: string; rowKind: 'asset'; asset: Asset }
+  | { id: string; rowKind: 'investment'; inv: Investment };
+
 const KIND_ICONS: Record<string, any> = { property: Home, vehicle: Car, investment: TrendingUp, deposit: Coins, loan: Handshake, other: Briefcase };
 
 export default function Assets() {
@@ -77,6 +84,22 @@ export default function Assets() {
 
   const nw = netWorth;
 
+  // Investment-kind assets belong under Investments, not Assets. The
+  // dialog box saves investments as Asset records (kind "investment"),
+  // while the Investments panel reads the separate investments table, so
+  // without this split they only ever showed under Assets and the panel
+  // stayed empty. Split by kind for display only: the backend totals are
+  // untouched, so the overall total and net worth cannot change.
+  const plainAssets = assets.filter((a) => (a.kind || '').toLowerCase() !== 'investment');
+  const assetInvestments = assets.filter((a) => (a.kind || '').toLowerCase() === 'investment');
+  const assetInvestmentsTotal = assetInvestments.reduce((s, a) => s + Number(a.current_value), 0);
+  const displayAssetsTotal = nw ? Number(nw.assets) - assetInvestmentsTotal : 0;
+  const displayInvestmentsTotal = nw ? Number(nw.investments) + assetInvestmentsTotal : 0;
+  const investmentRows: InvestmentRow[] = [
+    ...assetInvestments.map((a): InvestmentRow => ({ id: `asset-${a.id}`, rowKind: 'asset', asset: a })),
+    ...investments.map((inv): InvestmentRow => ({ id: `inv-${inv.id}`, rowKind: 'investment', inv })),
+  ];
+
   return (
     <div>
       <PageHeader title="Assets & Net Worth" subtitle="Everything you own, everything you owe — and the difference." />
@@ -91,8 +114,8 @@ export default function Assets() {
             </Card>
             <Card className="p-5">
               <div className="text-xs uppercase tracking-wide text-[#6B6390] font-semibold">Assets + Investments</div>
-              <div className="text-2xl font-black mt-1">{nw ? inr(Number(nw.assets) + Number(nw.investments)) : '—'}</div>
-              <div className="text-xs text-[#6B6390] mt-1">{assets.length} assets · {investments.length} investments</div>
+              <div className="text-2xl font-black mt-1">{nw ? inr(displayAssetsTotal + displayInvestmentsTotal) : '—'}</div>
+              <div className="text-xs text-[#6B6390] mt-1">{plainAssets.length} asset{plainAssets.length === 1 ? '' : 's'} · {investmentRows.length} investment{investmentRows.length === 1 ? '' : 's'}</div>
             </Card>
             <Card className="p-5">
               <div className="text-xs uppercase tracking-wide text-[#6B6390] font-semibold">Liabilities</div>
@@ -102,7 +125,7 @@ export default function Assets() {
           </div>
 
           <div className="grid lg:grid-cols-3 gap-6">
-            <ListCard title="Assets" items={assets} emptyHint="Property, vehicles, deposits — anything of value you own."
+            <ListCard title="Assets" items={plainAssets} emptyHint="Property, vehicles, deposits — anything of value you own."
               onAdd={() => { setForm('asset'); setKind('deposit'); resetForm(); }} addLabel="Add asset"
               render={(a: Asset) => (
                 <>
@@ -130,9 +153,26 @@ export default function Assets() {
                   <button onClick={() => setDeleting({ kind: 'liabilities', id: l.id, name: l.name })} className="p-2 rounded-lg hover:bg-red-600/10 text-[#6B6390] hover:text-red-600" aria-label="Delete liability"><Trash2 size={15} /></button>
                 </>
               )} />
-            <ListCard title="Investments" items={investments} emptyHint="Stocks, mutual funds, FDs, gold — track what they are worth now."
+            <ListCard title="Investments" items={investmentRows} emptyHint="Stocks, mutual funds, FDs, gold — track what they are worth now."
               onAdd={() => { setForm('investment'); setKind('stock'); resetForm(); }} addLabel="Add investment"
-              render={(inv: Investment) => {
+              render={(row: InvestmentRow) => {
+                if (row.rowKind === 'asset') {
+                  const a = row.asset;
+                  return (
+                    <>
+                      <span className="w-9 h-9 rounded-xl bg-violet-600/15 text-violet-600 flex items-center justify-center shrink-0"><TrendingUp size={16} /></span>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-sm font-semibold truncate">{a.name}</div>
+                        <div className="text-xs text-[#6B6390] capitalize">{a.kind}</div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-sm font-bold">{inr(a.current_value)}</div>
+                      </div>
+                      <button onClick={() => setDeleting({ kind: 'assets', id: a.id, name: a.name })} className="p-2 rounded-lg hover:bg-red-600/10 text-[#6B6390] hover:text-red-600" aria-label="Delete investment"><Trash2 size={15} /></button>
+                    </>
+                  );
+                }
+                const inv = row.inv;
                 const gain = Number(inv.gain) || 0;
                 return (
                   <>
