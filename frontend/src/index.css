@@ -1,0 +1,212 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+html, body, #root { min-height: 100%; }
+
+body {
+  font-family: var(--font-sans);
+}
+
+/* Native select popups must match the theme — otherwise the options are
+   light text on a white popup (or the reverse) and unreadable. The light
+   popup is the white surface with dark violet text; dark is the violet
+   surface with pale text. */
+html { color-scheme: light; }
+.dark { color-scheme: dark; }
+select option { background: #FFFFFF; color: #24143D; }
+.dark select option { background: #211633; color: #F5F3FF; }
+
+/* Purple & Violet (v8 redirect): clean solid token backgrounds. The old
+ * living-sky layers (nebula, orbs, starfield canvas, cursor glow) were
+ * removed entirely — the background is now the flat token colour, as in
+ * the reference. What remains animated: card/header entrances, hover
+ * lift/glow, the violet border ring, the wordmark shimmer. */
+
+/* Respect reduced motion: no rising or shimmer. */
+@media (prefers-reduced-motion: reduce) {
+  .anim-rise, .anim-rise-d1, .anim-rise-d2, .anim-rise-d3 {
+    animation: none !important;
+  }
+}
+
+/* Entrance animation for cards and headers. */
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.anim-rise { animation: rise-in 0.5s cubic-bezier(0.22, 0.61, 0.36, 1) both; }
+.anim-rise-d1 { animation: rise-in 0.5s cubic-bezier(0.22, 0.61, 0.36, 1) 0.06s both; }
+.anim-rise-d2 { animation: rise-in 0.5s cubic-bezier(0.22, 0.61, 0.36, 1) 0.12s both; }
+.anim-rise-d3 { animation: rise-in 0.5s cubic-bezier(0.22, 0.61, 0.36, 1) 0.18s both; }
+
+/* Animated gradient text — the ORION wordmark shimmers. */
+@keyframes gradient-slide { to { background-position: 250% 0; } }
+
+/* --- PURPLE & VIOLET theme tokens (exact hex, from the reference image) ---
+ * LIGHT: bg #FAF7FF, surface #FFFFFF, primary #7C3AED, text #24143D.
+ * DARK:  bg #100B1D, surface #211633, primary #A78BFA, text #F5F3FF.
+ * Derived in the same violet family: secondary fill #EDE9FE / #2E2150,
+ * border #E9E4F5 / #3B2A5E, secondary text #6B6390 / #C4B5FD,
+ * success #16A34A / #4ADE80, error #DC2626 / #F87171.
+ * Clean and professional: solid backgrounds, clear borders, violet
+ * primary accents, generous spacing. No gradients on surfaces — the
+ * only gradients left are the thin animated ring on the Tell ORION
+ * panel and the wordmark shimmer, both violet-only. --- */
+.app-bg {
+  background: #FAF7FF;
+  transition: background 0.45s ease;
+}
+.dark .app-bg { background: #100B1D; }
+
+.orion-card {
+  background: #FFFFFF;
+  border: 1px solid #E9E4F5;
+  box-shadow: 0 1px 2px rgba(36, 20, 61, .05), 0 4px 16px rgba(36, 20, 61, .06);
+  border-radius: 1rem;
+  transition: transform 0.25s ease, box-shadow 0.3s ease, border-color 0.3s ease, background 0.45s ease;
+}
+.orion-card:hover { transform: translateY(-2px); box-shadow: 0 2px 4px rgba(36, 20, 61, .05), 0 10px 28px rgba(124, 58, 237, .14); border-color: #DDD6FE; }
+.dark .orion-card {
+  background: #211633;
+  border-color: #3B2A5E;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .25), 0 4px 16px rgba(0, 0, 0, .3);
+}
+.dark .orion-card:hover { box-shadow: 0 2px 4px rgba(0, 0, 0, .3), 0 10px 28px rgba(167, 139, 250, .16); border-color: #2E2150; }
+
+.orion-input {
+  background: #FFFFFF;
+  border: 1px solid #E9E4F5;
+  color: #24143D;
+}
+.dark .orion-input {
+  background: #211633;
+  border-color: #3B2A5E;
+  color: #F5F3FF;
+}
+
+.orion-panel {
+  background: #FFFFFF;
+  border: 1px solid #E9E4F5;
+  box-shadow: 0 20px 60px rgba(36, 20, 61, .14);
+}
+.dark .orion-panel {
+  background: #211633;
+  border-color: #3B2A5E;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .55);
+}
+
+.orion-sidebar {
+  background: #FFFFFF;
+  border-right: 1px solid #E9E4F5;
+}
+.dark .orion-sidebar {
+  background: #211633;
+  border-right: 1px solid #3B2A5E;
+}
+.orion-header {
+  background: #FFFFFF;
+  border-bottom: 1px solid #E9E4F5;
+}
+.dark .orion-header {
+  background: #211633;
+  border-bottom: 1px solid #3B2A5E;
+}
+
+.orion-seg {
+  background: #EDE9FE;
+  border: 1px solid #E9E4F5;
+}
+.dark .orion-seg { background: #2E2150; border-color: #3B2A5E; }
+
+.orion-track {
+  background: #EDE9FE;
+}
+.dark .orion-track { background: #2E2150; }
+
+.orion-chip {
+  background: #EDE9FE;
+  color: #24143D;
+  border: 1px solid #E9E4F5;
+}
+.dark .orion-chip { background: #2E2150; color: #F5F3FF; border-color: #3B2A5E; }
+
+.orion-table-head { background: #FAF7FF; }
+.dark .orion-table-head { background: #2E2150; }
+
+.sidebar-anim { transition: width 0.35s cubic-bezier(0.22, 0.61, 0.36, 1); }
+
+/* Smooth theme transitions on the big surfaces. */
+.orion-panel, .orion-sidebar, .orion-header, .orion-input, .orion-seg { transition: background 0.45s ease, border-color 0.45s ease, box-shadow 0.3s ease; }
+
+/* --- Selection & cursor: text is NOT selectable and never shows an I-beam,
+   except where data is entered (inputs, textareas, selects). --- */
+html, body, #root { -webkit-user-select: none; user-select: none; }
+input, textarea, select, [contenteditable] { -webkit-user-select: text; user-select: text; }
+input, select, textarea { min-width: 0; }
+a, button, select, label, summary, [role="button"], input[type="checkbox"], input[type="radio"] { cursor: pointer; }
+input[type="text"], input[type="number"], input[type="email"], input[type="password"],
+input[type="search"], input[type="date"], input[type="tel"], input[type="url"], textarea { cursor: text; }
+.gradient-text {
+  background: linear-gradient(90deg, #7C3AED, #A78BFA, #C4B5FD, #7C3AED);
+  background-size: 250% 100%;
+  animation: gradient-slide 8s linear infinite;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.gradient-btn {
+  background: #7C3AED;
+  color: white;
+  transition: transform 0.15s ease, box-shadow 0.2s ease, background 0.2s ease;
+}
+.gradient-btn:hover { background: #6D28D9; box-shadow: 0 8px 30px rgba(124, 58, 237, 0.45); }
+.gradient-btn:active { transform: scale(0.98); }
+.dark .gradient-btn { background: #A78BFA; color: #100B1D; }
+.dark .gradient-btn:hover { background: #C4B5FD; box-shadow: 0 8px 30px rgba(167, 139, 250, 0.45); }
+.glow-card { box-shadow: 0 0 0 1px rgba(124, 58, 237, 0.25), 0 10px 40px rgba(124, 58, 237, 0.12); }
+
+/* Animated violet border — the centrepiece (Tell ORION panel) wears a
+   slowly rotating violet ring. */
+@property --border-angle { syntax: '<angle>'; initial-value: 0deg; inherits: false; }
+@keyframes border-spin { to { --border-angle: 360deg; } }
+.glow-border {
+  border: 2px solid transparent !important;
+  background:
+    linear-gradient(150deg, #EDE9FE, #DDD6FE 55%, #EDE9FE) padding-box,
+    conic-gradient(from var(--border-angle), #7C3AED, #A78BFA, #C4B5FD, #DDD6FE, #7C3AED) border-box;
+  animation: border-spin 6s linear infinite;
+}
+.dark .glow-border {
+  background:
+    linear-gradient(150deg, #211633, #2E2150 55%, #211633) padding-box,
+    conic-gradient(from var(--border-angle), #7C3AED, #A78BFA, #C4B5FD, #DDD6FE, #7C3AED) border-box;
+}
+
+input, select, textarea { outline: none; }
+input:focus, select:focus, textarea:focus {
+  border-color: #7C3AED !important;
+  box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.25);
+}
+.dark input:focus, .dark select:focus, .dark textarea:focus {
+  border-color: #A78BFA !important;
+  box-shadow: 0 0 0 3px rgba(167, 139, 250, 0.3);
+}
+
+/* Thin scrollbars */
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-thumb { background: rgba(124, 58, 237, 0.4); border-radius: 8px; }
+*::-webkit-scrollbar-track { background: transparent; }
+
+/* Respect users who ask for less motion: no drifting, no sliding. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

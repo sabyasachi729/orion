@@ -1,0 +1,16 @@
+fastapi>=0.115
+# FastAPI 0.165's telemetry calls get_logger() with positional args, which
+# opentelemetry-api 1.46 removed (they became keyword-only). A fresh install
+# pulling 1.46 breaks every request, so stay below it until FastAPI catches up.
+opentelemetry-api<1.46
+uvicorn[standard]>=0.30
+sqlalchemy>=2.0
+alembic>=1.13
+psycopg[binary]>=3.1
+pydantic>=2.7
+pydantic-settings>=2.2
+python-multipart>=0.0.9
+pandas>=2.2
+numpy>=1.26
+python-dateutil>=2.9
+email-validator>=2.0
