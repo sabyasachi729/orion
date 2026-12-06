@@ -214,7 +214,14 @@ EXPENSE_KEYWORDS: dict[str, list[tuple[str, int]]] = {
                       ("ott", 2), ("streaming", 2), ("itunes", 2), ("entertainment", 3),
                       ("ps5", 3), ("ps4", 3), ("playstation", 3), ("xbox", 3),
                       ("sony liv", 3), ("sonyliv", 3), ("pvr", 3),
-                      ("bookmyshow", 3), ("apple music", 3)],
+                      ("bookmyshow", 3), ("apple music", 3),
+                      # A party is entertainment ("spent 1 lac 20k on
+                      # party"), as are a celebration, a get-together
+                      # and a bash. See the "third party" guard in
+                      # _score_categories: paying a third party is not
+                      # entertainment.
+                      ("party", 3), ("parties", 3), ("celebration", 3),
+                      ("get-together", 2), ("get together", 2), ("bash", 2)],
     "Healthcare": [("doctor", 3), ("hospital", 3), ("medicine", 3), ("pharmacy", 3),
                    ("dentist", 3), ("clinic", 3), ("medical", 2), ("health checkup", 3),
                    ("blood test", 3), ("fever", 1), ("meds", 3), ("walgreens", 3),
@@ -991,6 +998,33 @@ def _extract_quantity(low: str, amount: Decimal | None) -> tuple[Decimal | None,
     return None, None
 
 
+def _additive_tail(low: str, pos: int, last_mult: int) -> tuple[Decimal, int]:
+    """Additive Indian amounts: the smaller unit parts right after a
+    large one belong to the same amount ("1 lac 20k" is 1,20,000, not
+    1,00,000; "2 crore 30 lakh" is 2,30,00,000; "1 lakh 50 thousand"
+    is 1,50,000). Consume number+unit parts that follow immediately
+    (only whitespace between them) while each unit is strictly smaller
+    than the one before it, and return (added value, new end position).
+    A bigger or equal unit, or anything that is not a number+unit, ends
+    the chain — so a second amount in the same sentence is never
+    swallowed, and a count ("2 tickets") is never added in.
+    """
+    total = Decimal(0)
+    while True:
+        m = re.match(
+            r"\s*([\d]+(?:\.\d+)?)\s*(crores|crore|lakhs|lakh|lacs|lac|thousands|thousand|cr|k)\b",
+            low[pos:], re.IGNORECASE)
+        if not m:
+            break
+        mult = _SUFFIX_MULTIPLIER[m.group(2).lower()]
+        if mult >= last_mult:
+            break
+        total += Decimal(m.group(1)) * mult
+        last_mult = mult
+        pos += m.end()
+    return total, pos
+
+
 def _extract_amount(text: str) -> tuple[Decimal | None, list[str], str]:
     """Return (amount, problems, strength) where strength is one of
     "explicit" (currency mark or Indian unit), "bare" (a lone number) or
@@ -1005,7 +1039,10 @@ def _extract_amount(text: str) -> tuple[Decimal | None, list[str], str]:
         sm = re.match(r"\s*(crores|crore|lakhs|lakh|lacs|lac|thousands|thousand|cr|k)\b",
                       rest, re.IGNORECASE)
         if sm:
-            value = value * _SUFFIX_MULTIPLIER[sm.group(1).lower()]
+            mult = _SUFFIX_MULTIPLIER[sm.group(1).lower()]
+            value = value * mult
+            extra, _end = _additive_tail(low, m.end() + sm.end(), mult)
+            value = value + extra
         return _apply_each_multiplier(text, value), [], "explicit"
     # 2. "Rs. 750" / "50000 rupees" / "200$" / "45 euros".
     m = _AMOUNT_WORD.search(text)
@@ -1017,12 +1054,18 @@ def _extract_amount(text: str) -> tuple[Decimal | None, list[str], str]:
         sm = re.match(r"\s*(crores|crore|lakhs|lakh|lacs|lac|thousands|thousand|cr|k)\b",
                       after, re.IGNORECASE)
         if sm:
-            value = value * _SUFFIX_MULTIPLIER[sm.group(1).lower()]
+            mult = _SUFFIX_MULTIPLIER[sm.group(1).lower()]
+            value = value * mult
+            extra, _end = _additive_tail(low, m.end() + sm.end(), mult)
+            value = value + extra
         return _apply_each_multiplier(text, value), [], "explicit"
     # 3. Number + unit ("2 lakhs", "1.5 crore", "50k").
     m = _AMOUNT_SUFFIX.search(low)
     if m:
-        value = Decimal(m.group(1)) * _SUFFIX_MULTIPLIER[m.group(2).lower()]
+        mult = _SUFFIX_MULTIPLIER[m.group(2).lower()]
+        value = Decimal(m.group(1)) * mult
+        extra, _end = _additive_tail(low, m.end(), mult)
+        value = value + extra
         return _apply_each_multiplier(text, value), [], "explicit"
     # 4. Amount written in words ("two lakhs", "five thousand").
     word_amount = _extract_word_amount(text)
@@ -1936,6 +1979,10 @@ def _score_categories(low: str, kind: str, db: Session, workspace_id: str) -> li
     table = INCOME_KEYWORDS if kind == "income" else EXPENSE_KEYWORDS
     for name, keywords in table.items():
         for phrase, weight in keywords:
+            # "party" is a celebration — but "third party" is a person
+            # or a company being paid, not entertainment.
+            if phrase in ("party", "parties") and "third party" in low:
+                continue
             if re.search(_stem_pattern(phrase), low):
                 scores[name] = scores.get(name, 0) + weight
     for name, keywords in _SUBSTRING_KEYWORDS.items():
@@ -2633,26 +2680,36 @@ def _extract_amounts_in_order(low: str) -> list[Decimal]:
     found: list[tuple[int, int, Decimal]] = []
     for m in _AMOUNT_CURRENCY.finditer(low):
         value = _clean_number(m.group(1))
+        end = m.end()
         sm = re.match(r"\s*(crores|crore|lakhs|lakh|lacs|lac|thousands|thousand|cr|k)\b",
                       low[m.end():])
         if sm:
-            value = value * _SUFFIX_MULTIPLIER[sm.group(1)]
-        found.append((m.start(), m.end(), value))
+            mult = _SUFFIX_MULTIPLIER[sm.group(1)]
+            value = value * mult
+            extra, end = _additive_tail(low, m.end() + sm.end(), mult)
+            value = value + extra
+        found.append((m.start(), end, value))
     for m in _AMOUNT_WORD.finditer(low):
         if any(_overlaps((m.start(), m.end()), (a, b)) for a, b, _v in found):
             continue
         num = m.group(1) or m.group(3)
         value = _clean_number(num)
+        end = m.end()
         sm = re.match(r"\s*(crores|crore|lakhs|lakh|lacs|lac|thousands|thousand|cr|k)\b",
                       low[m.end():])
         if sm:
-            value = value * _SUFFIX_MULTIPLIER[sm.group(1)]
-        found.append((m.start(), m.end(), value))
+            mult = _SUFFIX_MULTIPLIER[sm.group(1)]
+            value = value * mult
+            extra, end = _additive_tail(low, m.end() + sm.end(), mult)
+            value = value + extra
+        found.append((m.start(), end, value))
     for m in _AMOUNT_SUFFIX.finditer(low):
         if any(_overlaps((m.start(), m.end()), (a, b)) for a, b, _v in found):
             continue
-        found.append((m.start(), m.end(),
-                      Decimal(m.group(1)) * _SUFFIX_MULTIPLIER[m.group(2)]))
+        mult = _SUFFIX_MULTIPLIER[m.group(2)]
+        value = Decimal(m.group(1)) * mult
+        extra, end = _additive_tail(low, m.end(), mult)
+        found.append((m.start(), end, value + extra))
     for m in re.finditer(r"\b(lakh|lakhs|lac|lacs|crore|crores|cr|thousand|thousands|hundred)\b", low):
         if any(_overlaps((m.start(), m.end()), (a, b)) for a, b, _v in found):
             continue

@@ -154,6 +154,27 @@ export default function Dashboard() {
             </Card>
           )}
 
+          {/* Overall cash in hand — all-time, not just this month. This is
+              the money the user actually has to spend right now; it can
+              never go below zero, and a spend that costs more than this
+              asks to borrow the shortfall. */}
+          <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
+            className="mb-6 rounded-2xl bg-gradient-to-r from-violet-700 via-violet-600 to-violet-500 text-white p-5 sm:p-6 flex items-center gap-4 shadow-lg shadow-violet-600/20">
+            <span className="w-12 h-12 rounded-2xl bg-white/20 flex items-center justify-center shrink-0">
+              <Wallet size={24} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="text-xs uppercase tracking-widest font-semibold text-violet-100">Cash in hand — overall</div>
+              <div className="text-2xl sm:text-3xl font-black break-words">{inr(data.cash_in_hand)}</div>
+              <p className="text-xs sm:text-sm text-violet-100 mt-0.5">
+                All-time, across everything you have earned, spent, bought and borrowed. It can never go below ₹0.
+              </p>
+            </div>
+            <Link to="/transactions" className="hidden sm:inline-flex shrink-0 text-xs font-semibold bg-white/20 hover:bg-white/30 rounded-full px-4 py-2 transition">
+              See transactions →
+            </Link>
+          </motion.div>
+
           {/* Stat cards */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
             {statCards.map((s, i) => (

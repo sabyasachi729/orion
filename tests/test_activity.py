@@ -89,22 +89,27 @@ def test_feed_kind_filter_and_search(authed):
 def test_feed_delete_removes_underlying_record(authed):
     client, ws = authed
     acc = client.get("/api/v1/accounts", headers={"X-Workspace-Id": ws}).json()[0]["id"]
+    # The spends below need cash in hand first (the expense and the
+    # asset both cost money); the income is removed again at the end.
+    income_txn = make_txn(client, ws, acc, "income", 50000, "2026-12-01", "Salary", "Salary")
     txn = make_txn(client, ws, acc, "expense", 850, "2026-12-02", "Groceries", "Groceries")
     asset_id = _asset(client, ws, "Apple stocks", "investment", 35000, "2026-12-03")
     liab_id = _liability(client, ws, "Home loan", "mortgage", 5000000)
-    assert len(_feed(client, ws)) == 3
+    assert len(_feed(client, ws)) == 4
 
     r = client.delete(f"/api/v1/activity/asset:{asset_id}", headers={"X-Workspace-Id": ws})
     assert r.status_code == 200, r.text
     assert client.get("/api/v1/assets", headers={"X-Workspace-Id": ws}).json() == []
-    assert len(_feed(client, ws)) == 2
+    assert len(_feed(client, ws)) == 3
 
     r = client.delete(f"/api/v1/activity/liability:{liab_id}", headers={"X-Workspace-Id": ws})
     assert r.status_code == 200, r.text
     assert client.get("/api/v1/liabilities", headers={"X-Workspace-Id": ws}).json() == []
-    assert len(_feed(client, ws)) == 1
+    assert len(_feed(client, ws)) == 2
 
     r = client.delete(f"/api/v1/activity/txn:{txn['id']}", headers={"X-Workspace-Id": ws})
+    assert r.status_code == 200, r.text
+    r = client.delete(f"/api/v1/activity/txn:{income_txn['id']}", headers={"X-Workspace-Id": ws})
     assert r.status_code == 200, r.text
     assert _feed(client, ws) == []
 

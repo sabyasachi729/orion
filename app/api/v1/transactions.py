@@ -92,6 +92,20 @@ def create_transaction(data: TransactionIn, db: Session = Depends(get_db),
         cat = db.query(Category).filter(Category.id == category_id, Category.workspace_id == workspace.id).first()
         if not cat:
             raise HTTPException(status_code=400, detail="Category not found in this workspace")
+    if data.type == "expense":
+        # An expense is a spend: it cannot cost more than the cash in
+        # hand. Unless the user explicitly agreed to borrow the
+        # shortfall, stop it here with a plain-words shortfall instead
+        # of saving an expense the user cannot pay for.
+        from app.services.cash import (
+            create_borrow_liability, not_enough_cash_error, spend_shortfall)
+        cash, shortfall = spend_shortfall(db, workspace.id, data.amount)
+        if shortfall > 0:
+            if not data.borrow_shortfall:
+                raise not_enough_cash_error(cash, data.amount, shortfall)
+            create_borrow_liability(
+                db, workspace.id, shortfall,
+                data.category_name or (data.description.strip() or "this expense"))
     txn = Transaction(
         workspace_id=workspace.id, account_id=data.account_id, category_id=category_id,
         type=data.type, amount=data.amount, currency="INR", date=data.date,
@@ -152,6 +166,31 @@ def update_transaction(txn_id: str, data: TransactionIn, db: Session = Depends(g
     txn = db.query(Transaction).filter(Transaction.id == txn_id, Transaction.workspace_id == workspace.id).first()
     if not txn:
         raise HTTPException(status_code=404, detail="Transaction not found")
+    if data.type == "expense":
+        # Editing an expense is a spend too: the cash available is what
+        # is in hand once the old entry is taken away (removing an old
+        # expense frees its amount; removing an old income takes it back).
+        from decimal import Decimal
+
+        from app.services.cash import (
+            cash_in_hand, create_borrow_liability, not_enough_cash_error)
+        cash = cash_in_hand(db, workspace.id)
+        old = Decimal(str(txn.amount))
+        if txn.type == "expense":
+            available = cash + old
+        elif txn.type == "income":
+            available = cash - old
+        else:
+            available = cash
+        if available < 0:
+            available = Decimal("0")
+        shortfall = data.amount - available
+        if shortfall > 0:
+            if not data.borrow_shortfall:
+                raise not_enough_cash_error(available, data.amount, shortfall)
+            create_borrow_liability(
+                db, workspace.id, shortfall,
+                data.category_name or (data.description.strip() or "this expense"))
     category_id = data.category_id
     if data.category_name and data.type in ("income", "expense"):
         category_id = get_or_create_category(db, workspace.id, data.type, data.category_name.strip()).id

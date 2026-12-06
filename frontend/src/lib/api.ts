@@ -13,9 +13,15 @@ export function setWorkspaceId(id: string | null) {
 
 export class ApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  // The raw detail from the server, when it carries one — for example
+  // the 422 "not enough cash" answer, which the dialog box reads to
+  // offer borrowing the shortfall. The message is the plain-words
+  // version shown to the user; detail is the structured numbers.
+  detail?: any;
+  constructor(status: number, message: string, detail?: any) {
     super(message);
     this.status = status;
+    this.detail = detail;
   }
 }
 
@@ -33,6 +39,7 @@ function friendlyDetail(data: any, status: number): string {
     }).filter(Boolean);
     if (parts.length) return parts.join(' ');
   }
+  if (d && typeof d === 'object' && typeof d.message === 'string') return d.message;
   if (d && typeof d === 'object' && typeof d.msg === 'string') return d.msg;
   return `Request failed (${status})`;
 }
@@ -50,7 +57,8 @@ async function request<T>(path: string, opts: RequestInit = {}): Promise<T> {
   let data: any = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
   if (!res.ok) {
-    throw new ApiError(res.status, friendlyDetail(data, res.status));
+    throw new ApiError(res.status, friendlyDetail(data, res.status),
+                       data && typeof data === 'object' ? data.detail : undefined);
   }
   return data as T;
 }
@@ -68,7 +76,8 @@ export const api = {
     if (ws) headers['X-Workspace-Id'] = ws;
     const res = await fetch(API + p, { method: 'POST', body: form, headers, credentials: 'include' });
     const data = await res.json().catch(() => null);
-    if (!res.ok) throw new ApiError(res.status, friendlyDetail(data, res.status));
+    if (!res.ok) throw new ApiError(res.status, friendlyDetail(data, res.status),
+                                    data && typeof data === 'object' ? data.detail : undefined);
     return data as T;
   },
 };
@@ -167,6 +176,9 @@ export interface EquityRow {
 }
 export interface DashboardData {
   month: { year: number; month: number; income: string | number; expense: string | number; net: string | number; savings_rate_pct: number; assets: string | number; money_out: string | number; cash_left: string | number };
+  /** Overall cash in hand, all-time — the money the user actually has
+   *  to spend right now. It can never go below zero. */
+  cash_in_hand: string | number;
   budgets: BudgetStatus[]; budget_warnings: BudgetStatus[];
   top_expense_categories: { category: string; color: string; amount: string | number; share_pct: number }[];
   top_income_categories: { category: string; color: string; amount: string | number; share_pct: number }[];

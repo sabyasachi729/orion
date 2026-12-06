@@ -11,7 +11,7 @@ import pandas as pd
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.models import Asset, Category, Transaction
+from app.models import Asset, Category, Liability, Transaction
 
 # Distinct colours for asset slices, by asset kind. Kept away from the
 # green (income) and red (expense) used elsewhere so a chart never mixes
@@ -70,6 +70,21 @@ def _assets_total(db: Session, workspace_id: str, start: date, end: date) -> Dec
     return Decimal(str(total or 0))
 
 
+def _borrowed_total(db: Session, workspace_id: str, start: date, end: date) -> Decimal:
+    """Cash received from borrowing in the range (by the date the loan
+    was recorded). Only borrowing that actually put cash in the user's
+    hands counts — a home loan never does, so it is never here."""
+    from datetime import timedelta
+
+    total = db.query(func.coalesce(func.sum(Liability.outstanding_amount), 0)).filter(
+        Liability.workspace_id == workspace_id,
+        Liability.cash_received.is_(True),
+        Liability.created_at >= start,
+        Liability.created_at < (end + timedelta(days=1)),
+    ).scalar()
+    return Decimal(str(total or 0))
+
+
 def _month_bounds(year: int, month: int) -> tuple[date, date]:
     start = date(year, month, 1)
     if month == 12:
@@ -91,18 +106,24 @@ def monthly_summary(db: Session, workspace_id: str, year: int, month: int) -> di
     income = totals.get("income", Decimal("0"))
     expense = totals.get("expense", Decimal("0"))
     assets = _assets_total(db, workspace_id, start, end)
+    borrowed = _borrowed_total(db, workspace_id, start, end)
     money_out = expense + assets
     net = income - expense
     # Cash actually left in hand after everyday spending AND asset
-    # purchases — the honest number. (The old savings_rate_pct is still
-    # expense-only; the advisor and dashboard now use cash_left.)
-    cash_left = income - money_out
+    # purchases — the honest number. Borrowing that put cash in the
+    # user's hands counts here too: a month where the user borrowed to
+    # cover spending is not short, and the advisor must not say it is.
+    # This is the month's flow (it can be negative when the month dipped
+    # into earlier savings); the all-time cash in hand, which can never
+    # be negative, is the separate cash_in_hand figure.
+    cash_left = income + borrowed - money_out
     savings_rate = float((net / income * 100)) if income > 0 else 0.0
     return {
         "year": year, "month": month,
         "start": start.isoformat(), "end": end.isoformat(),
         "income": str(income), "expense": str(expense), "net": str(net),
         "assets": str(assets), "money_out": str(money_out), "cash_left": str(cash_left),
+        "borrowed": str(borrowed),
         "savings_rate_pct": round(savings_rate, 2),
     }
 

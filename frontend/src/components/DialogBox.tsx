@@ -74,6 +74,12 @@ export default function DialogBox({ open, onClose, onSaved, inline }: Props) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
+  // A spend that costs more than the cash in hand is never saved as-is
+  // and never borrows on its own: this prompt asks the user, in plain
+  // words, whether to borrow exactly the shortfall and save it.
+  const [borrowPrompt, setBorrowPrompt] = useState<{
+    draft: ItemDraft; detail: any; multi: boolean;
+  } | null>(null);
 
   useEffect(() => {
     if (open || inline) {
@@ -82,7 +88,7 @@ export default function DialogBox({ open, onClose, onSaved, inline }: Props) {
   }, [open, inline]);
 
   const reset = () => {
-    setText(''); setDrafts([]); setError(null);
+    setText(''); setDrafts([]); setError(null); setBorrowPrompt(null);
   };
 
   const handleClose = () => { reset(); onClose(); };
@@ -149,8 +155,9 @@ export default function DialogBox({ open, onClose, onSaved, inline }: Props) {
 
   /** Save one draft to its endpoint. Throws a plain-words Error when the
    *  draft is not ready or the save fails — the caller reports exactly
-   *  which entry that was. */
-  const saveDraft = async (d: ItemDraft, multi: boolean) => {
+   *  which entry that was. `borrowShortfall` is only ever true after the
+   *  user explicitly agreed to borrow the shortfall in the prompt. */
+  const saveDraft = async (d: ItemDraft, multi: boolean, borrowShortfall = false) => {
     const amt = parseFloat(d.amount);
     if (!amt || amt <= 0) throw new Error('enter an amount greater than zero');
     const qty = d.quantity ? parseFloat(d.quantity) : undefined;
@@ -160,6 +167,7 @@ export default function DialogBox({ open, onClose, onSaved, inline }: Props) {
         name: d.assetName.trim() || 'Asset', kind: d.assetKind,
         current_value: amt, acquired_date: d.date,
         quantity: qty, quantity_unit: qtyUnit,
+        borrow_shortfall: borrowShortfall || undefined,
         notes: text.trim() ? `From dialog box: ${text.trim()}` : undefined,
       });
     } else if (d.recordKind === 'liability') {
@@ -190,10 +198,41 @@ export default function DialogBox({ open, onClose, onSaved, inline }: Props) {
         description: multi ? (d.categoryName || d.payee || d.type) : (text.trim() || d.payee || d.categoryName),
         merchant: d.payee || undefined,
         quantity: qty, quantity_unit: qtyUnit,
+        borrow_shortfall: d.type === 'expense' && borrowShortfall ? true : undefined,
         raw_text: text.trim(),
         source: 'dialog',
       });
     }
+  };
+
+  /** Borrow the shortfall and save the entry the prompt is about. The
+   *  borrow is created by the server for exactly the shortfall — never
+   *  more — and only because the user pressed this button. */
+  const borrowAndSave = async () => {
+    if (!borrowPrompt) return;
+    const { draft, multi } = borrowPrompt;
+    setSaving(true);
+    try {
+      await saveDraft(draft, multi, true);
+    } catch (e: any) {
+      setBorrowPrompt(null);
+      setError(e?.message || 'Could not save. Please try again.');
+      setSaving(false);
+      return;
+    }
+    const amt = parseFloat(draft.amount);
+    const short = borrowPrompt.detail?.shortfall;
+    showToast(`Borrowed ${short !== undefined ? inr(parseFloat(short) || 0) : 'the shortfall'} to cover it — ${draftLabel(draft)} ${inr(amt)} saved to your universe.`);
+    setBorrowPrompt(null);
+    setSaving(false);
+    if (multi) {
+      setDrafts((prev) => prev.filter((d) => d.key !== draft.key));
+      onSaved?.();
+      return;
+    }
+    reset();
+    onSaved?.();
+    if (!inline) onClose();
   };
 
   const confirm = async () => {
@@ -206,6 +245,12 @@ export default function DialogBox({ open, onClose, onSaved, inline }: Props) {
         try {
           await saveDraft(d, false);
         } catch (e: any) {
+          // Not enough cash in hand: ask to borrow the shortfall
+          // instead of saving an expense the user cannot pay for.
+          if (e?.detail?.code === 'not_enough_cash') {
+            setBorrowPrompt({ draft: d, detail: e.detail, multi: false });
+            return;
+          }
           setError(e?.message
             ? (e.message === 'choose whether it is income or expense before saving'
               ? 'Please choose whether this is income or expense before saving.'
@@ -230,11 +275,15 @@ export default function DialogBox({ open, onClose, onSaved, inline }: Props) {
       // stays on screen with its reason, named plainly.
       const failed: { draft: ItemDraft; reason: string }[] = [];
       let saved = 0;
+      let borrowCandidate: { draft: ItemDraft; detail: any } | null = null;
       for (const d of drafts) {
         try {
           await saveDraft(d, true);
           saved += 1;
         } catch (e: any) {
+          if (e?.detail?.code === 'not_enough_cash' && !borrowCandidate) {
+            borrowCandidate = { draft: d, detail: e.detail };
+          }
           failed.push({ draft: d, reason: e?.message || 'Could not save. Please try again.' });
         }
       }
@@ -249,6 +298,9 @@ export default function DialogBox({ open, onClose, onSaved, inline }: Props) {
         .filter((d) => failed.some((f) => f.draft.key === d.key))
         .map((d) => ({ ...d, error: failed.find((f) => f.draft.key === d.key)?.reason || 'Could not save.' })));
       onSaved?.();
+      if (borrowCandidate) {
+        setBorrowPrompt({ draft: borrowCandidate.draft, detail: borrowCandidate.detail, multi: true });
+      }
       setError(
         `Saved ${saved} of ${drafts.length} entries. ` +
         failed.map((f) => `“${draftLabel(f.draft)} ${f.draft.amount ? inr(parseFloat(f.draft.amount) || 0) : ''}” could not be saved (${f.reason})`).join(' ') +
@@ -298,6 +350,34 @@ export default function DialogBox({ open, onClose, onSaved, inline }: Props) {
       {error && (
         <div className="mt-4 px-4 py-3 rounded-xl bg-red-600/10 border border-red-600/30 text-red-600 dark:text-red-300 text-sm flex gap-2">
           <AlertTriangle size={17} className="shrink-0 mt-0.5" /> <span>{error}</span>
+        </div>
+      )}
+
+      {borrowPrompt && (
+        <div className="mt-4 px-4 py-4 rounded-2xl bg-amber-500/10 border border-amber-500/40 text-sm">
+          <div className="flex gap-2 items-start">
+            <AlertTriangle size={17} className="shrink-0 mt-0.5 text-amber-600 dark:text-amber-300" />
+            <div className="flex-1">
+              <p className="font-bold text-amber-800 dark:text-amber-200">Not enough cash in hand</p>
+              <p className="text-[#24143D] dark:text-[#F5F3FF] mt-1">
+                {borrowPrompt.detail?.message
+                  || `You have ${inr(parseFloat(borrowPrompt.detail?.cash_in_hand) || 0)} cash in hand but “${draftLabel(borrowPrompt.draft)}” costs ${inr(parseFloat(borrowPrompt.draft.amount) || 0)}.`}
+                {' '}Borrow {inr(parseFloat(borrowPrompt.detail?.shortfall) || 0)} to cover the shortfall and save it anyway?
+              </p>
+              <p className="text-xs text-[#6B6390] dark:text-[#C4B5FD] mt-1">
+                Borrowing creates a liability of {inr(parseFloat(borrowPrompt.detail?.shortfall) || 0)} — nothing is borrowed unless you press “Borrow &amp; save”.
+              </p>
+              <div className="flex flex-wrap gap-2 mt-3">
+                <button onClick={borrowAndSave} disabled={saving} className={btnPrimary}>
+                  {saving ? <Loader2 size={16} className="animate-spin" /> : <Check size={16} />}
+                  Borrow {inr(parseFloat(borrowPrompt.detail?.shortfall) || 0)} &amp; save
+                </button>
+                <button onClick={() => setBorrowPrompt(null)} disabled={saving} className={btnGhost}>
+                  No, don't save it
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

@@ -94,6 +94,16 @@ def list_assets(db: Session = Depends(get_db), workspace: Workspace = Depends(ge
 
 @router.post("/assets", status_code=201)
 def create_asset(data: AssetIn, db: Session = Depends(get_db), workspace: Workspace = Depends(get_workspace)):
+    # Buying an asset is a spend: it cannot cost more than the cash in
+    # hand. Unless the user explicitly agreed to borrow the shortfall,
+    # stop it here with a plain-words shortfall.
+    from app.services.cash import (
+        create_borrow_liability, not_enough_cash_error, spend_shortfall)
+    cash, shortfall = spend_shortfall(db, workspace.id, data.current_value)
+    if shortfall > 0:
+        if not data.borrow_shortfall:
+            raise not_enough_cash_error(cash, data.current_value, shortfall)
+        create_borrow_liability(db, workspace.id, shortfall, data.name.strip())
     asset = Asset(workspace_id=workspace.id, name=data.name.strip(), kind=data.kind,
                   current_value=data.current_value, acquired_date=data.acquired_date, notes=data.notes,
                   quantity=data.quantity, quantity_unit=data.quantity_unit)
@@ -123,9 +133,15 @@ def list_liabilities(db: Session = Depends(get_db), workspace: Workspace = Depen
 
 @router.post("/liabilities", status_code=201)
 def create_liability(data: LiabilityIn, db: Session = Depends(get_db), workspace: Workspace = Depends(get_workspace)):
+    # Whether this loan puts cash in the user's hands is decided here,
+    # from the kind and the name — money borrowed from a person or a
+    # personal loan does; a home or car loan pays the seller, so it
+    # does not. Old liabilities keep cash_received False.
+    from app.services.cash import liability_brings_cash
     liab = Liability(workspace_id=workspace.id, name=data.name.strip(), kind=data.kind,
                      outstanding_amount=data.outstanding_amount, interest_rate=data.interest_rate,
-                     due_date=data.due_date, notes=data.notes)
+                     due_date=data.due_date, notes=data.notes,
+                     cash_received=liability_brings_cash(data.kind, data.name))
     db.add(liab)
     db.commit()
     return {"ok": True, "id": liab.id}
@@ -165,6 +181,18 @@ def list_investments(db: Session = Depends(get_db), workspace: Workspace = Depen
 
 @router.post("/investments", status_code=201)
 def create_investment(data: InvestmentIn, db: Session = Depends(get_db), workspace: Workspace = Depends(get_workspace)):
+    # Buying an investment is a spend, same as buying an asset: it
+    # cannot cost more than the cash in hand unless the user explicitly
+    # agreed to borrow the shortfall.
+    from app.services.cash import (
+        create_borrow_liability, investment_cost, not_enough_cash_error,
+        spend_shortfall)
+    cost = investment_cost(data.units, data.purchase_price, data.current_price)
+    cash, shortfall = spend_shortfall(db, workspace.id, cost)
+    if shortfall > 0:
+        if not data.borrow_shortfall:
+            raise not_enough_cash_error(cash, cost, shortfall)
+        create_borrow_liability(db, workspace.id, shortfall, data.name.strip())
     inv = Investment(workspace_id=workspace.id, name=data.name.strip(), asset_type=data.asset_type,
                      units=data.units, purchase_price=data.purchase_price,
                      current_price=data.current_price, purchase_date=data.purchase_date, notes=data.notes)
@@ -206,16 +234,13 @@ def delete_investment(inv_id: str, db: Session = Depends(get_db), workspace: Wor
 @router.get("/net-worth")
 def net_worth(db: Session = Depends(get_db), workspace: Workspace = Depends(get_workspace)):
     """Net worth = total assets − total liabilities. Account balances are
-    counted as assets; investments at current value. Nothing is double-counted:
-    goal allocations are not separate money, and transfers net to zero."""
-    from app.api.v1.accounts import account_balance
-    from app.models import Account
+    the cash in hand (opening + income − expenses + cash received from
+    borrowing − asset and investment purchases, floored at zero);
+    investments at current value. Nothing is double-counted: goal
+    allocations are not separate money, and transfers net to zero."""
+    from app.services.cash import cash_in_hand
 
-    accounts_total = sum(
-        (account_balance(db, a.id) for a in db.query(Account).filter(
-            Account.workspace_id == workspace.id, Account.is_archived.is_(False)).all()),
-        Decimal("0"),
-    )
+    accounts_total = cash_in_hand(db, workspace.id)
     assets_total = sum((Decimal(str(a.current_value)) for a in
                         db.query(Asset).filter(Asset.workspace_id == workspace.id).all()), Decimal("0"))
     investments_total = Decimal("0")

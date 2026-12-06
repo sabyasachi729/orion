@@ -174,6 +174,8 @@ def test_budget_warning_at_75_percent(account):
                                              "limit_amount": "10000", "start_date": str(date.today().replace(day=1))},
                     headers={"X-Workspace-Id": ws})
     assert r.status_code == 201, r.text
+    # The expenses below need cash in hand first.
+    make_txn(client, ws, acc, "income", 10000, str(date.today()), "salary", "Salary")
     make_txn(client, ws, acc, "expense", 7000, str(date.today()), "rent", "Rent")
     r = client.get("/api/v1/budgets/status", headers={"X-Workspace-Id": ws})
     status = r.json()[0]
@@ -192,6 +194,9 @@ def test_budget_warning_at_75_percent(account):
 
 def test_delete_removes_from_database(account):
     client, ws, acc = account
+    # The expense needs cash in hand first; the income is removed
+    # again at the end so the balance returns to zero.
+    income_txn = make_txn(client, ws, acc, "income", 2500, str(date.today()), "salary", "Salary")
     txn = make_txn(client, ws, acc, "expense", 2500, str(date.today()), "wrong entry", "Shopping")
     txn_id = txn["id"]
     r = client.delete(f"/api/v1/transactions/{txn_id}", headers={"X-Workspace-Id": ws})
@@ -203,6 +208,8 @@ def test_delete_removes_from_database(account):
     r = client.get(f"/api/v1/transactions/{txn_id}", headers={"X-Workspace-Id": ws})
     assert r.status_code == 404
     # Balance is back to zero.
+    r = client.delete(f"/api/v1/transactions/{income_txn['id']}", headers={"X-Workspace-Id": ws})
+    assert r.status_code == 200
     r = client.get("/api/v1/accounts", headers={"X-Workspace-Id": ws})
     assert r.json()[0]["balance"] == "0.00"
 
@@ -262,15 +269,19 @@ def test_goals_and_recurring(account):
 def test_net_worth_and_advisor(account):
     client, ws, acc = account
     make_txn(client, ws, acc, "income", 50000, str(date.today()), "salary", "Salary")
-    r = client.post("/api/v1/assets", json={"name": "Bike", "kind": "vehicle", "current_value": "80000"},
-                    headers={"X-Workspace-Id": ws})
-    assert r.status_code == 201
+    # A personal loan is paid to the user, so it puts cash in hand.
     r = client.post("/api/v1/liabilities", json={"name": "Personal loan", "kind": "loan", "outstanding_amount": "20000"},
                     headers={"X-Workspace-Id": ws})
     assert r.status_code == 201
+    # The bike costs 80000 but only 70000 cash is in hand (50000 income
+    # + 20000 personal loan), so buying it borrows the 10000 shortfall.
+    r = client.post("/api/v1/assets", json={"name": "Bike", "kind": "vehicle", "current_value": "80000",
+                                            "borrow_shortfall": True},
+                    headers={"X-Workspace-Id": ws})
+    assert r.status_code == 201
     r = client.get("/api/v1/net-worth", headers={"X-Workspace-Id": ws})
-    # accounts 50000 + assets 80000 − liabilities 20000
-    assert r.json()["net_worth"] == "110000.00"
+    # cash 0 (50000 + 20000 + 10000 − 80000) + assets 80000 − liabilities 30000
+    assert r.json()["net_worth"] == "50000.00"
     r = client.get("/api/v1/advisor", headers={"X-Workspace-Id": ws})
     assert r.status_code == 200
     assert len(r.json()["insights"]) > 0
@@ -299,6 +310,9 @@ def test_dialog_asset_flow_creates_asset_and_net_worth(account):
     asset, confirming it creates an Asset row (not an expense), and net
     worth reflects it."""
     client, ws, acc = account
+    # The car costs cash, so the user must have it first: a salary of
+    # 1 lakh makes the 1-lakh car exactly affordable (cash ends at 0).
+    make_txn(client, ws, acc, "income", 100000, "2026-10-17", "salary", "Salary")
     r = client.post("/api/v1/transactions/parse",
                     json={"text": "bought a car worth 1 lakh on 17th of oct 2026"},
                     headers={"X-Workspace-Id": ws})
@@ -318,8 +332,10 @@ def test_dialog_asset_flow_creates_asset_and_net_worth(account):
                           "notes": "From dialog box: bought a car worth 1 lakh on 17th of oct 2026"},
                     headers={"X-Workspace-Id": ws})
     assert r.status_code == 201, r.text
-    # It is an asset, not an expense: no transaction was created.
-    assert client.get("/api/v1/transactions", headers={"X-Workspace-Id": ws}).json() == []
+    # It is an asset, not an expense: the only transaction is the salary.
+    txns = client.get("/api/v1/transactions", headers={"X-Workspace-Id": ws}).json()
+    assert all(t["type"] == "income" for t in txns), txns
+    assert not any(t["type"] == "expense" for t in txns), txns
     # Net worth reflects the new asset.
     r = client.get("/api/v1/net-worth", headers={"X-Workspace-Id": ws})
     assert r.json()["assets"] == "100000.00"
@@ -393,6 +409,8 @@ def test_forecast_twelve_months_works(account):
     assert r.json()["ready"] is False  # not enough history yet
     # With 3+ months of history, 12 projections come back.
     today = date.today()
+    # The expenses below need cash in hand first.
+    make_txn(client, ws, acc, "income", 50000, str(today), "salary", "Salary")
     for months_back, amount in ((3, 9000), (2, 10000), (1, 11000)):
         d = today.replace(day=1) - timedelta(days=30 * months_back)
         make_txn(client, ws, acc, "expense", amount, str(d), "monthly spend", "Groceries")
@@ -433,6 +451,8 @@ def test_parse_multi_saves_all_items_and_history(account):
     from decimal import Decimal
 
     client, ws, acc = account
+    # The bike and car cost cash, so the user needs it first.
+    make_txn(client, ws, acc, "income", 500000, str(date.today()), "salary", "Salary")
     r = client.post("/api/v1/transactions/parse",
                     json={"text": "i bought a bike and car for 50000 and 300000 yesterday"},
                     headers={"X-Workspace-Id": ws})
@@ -477,6 +497,8 @@ def test_quantity_persists_on_transaction_asset_and_history(account):
     from decimal import Decimal
 
     client, ws, acc = account
+    # The shirts and the shares cost cash, so the user needs it first.
+    make_txn(client, ws, acc, "income", 50000, str(date.today()), "salary", "Salary")
     r = client.post("/api/v1/transactions/parse",
                     json={"text": "bought 3 shirts for 1500"},
                     headers={"X-Workspace-Id": ws})

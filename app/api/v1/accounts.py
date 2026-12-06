@@ -6,40 +6,37 @@ workspaces.create_workspace_account). There is deliberately no endpoint to
 create, edit or delete an account — the user never manages accounts by
 hand, and a second account in the same workspace is impossible.
 
-Account balance = opening balance + income − expenses on that account
-(transfers are stored as paired income/expense legs, so they are included
-correctly). Balances are always computed from the database, never stored.
+Account balance = the workspace's cash in hand (see app.services.cash):
+opening balance + income − expenses + cash received from borrowing −
+asset purchases − investment purchases, floored at zero. Each workspace
+has exactly one account, so the account's balance IS the cash in hand.
+Balances are always computed from the database, never stored.
 """
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.deps import get_workspace
-from app.models import Account, Category, Transaction, Workspace
+from app.models import Account, Category, Workspace
 from app.schemas import AccountOut, CategoryIn, CategoryOut
 
 router = APIRouter(tags=["accounts", "categories"])
 
 
 def account_balance(db: Session, account_id: str) -> Decimal:
+    """The cash in hand for the account's workspace.
+
+    Each workspace has exactly one account, so the account's balance is
+    the workspace's cash in hand (see app.services.cash for the full
+    definition). It can never go below zero.
+    """
     account = db.query(Account).filter(Account.id == account_id).first()
     if not account:
         return Decimal("0")
-    rows = (
-        db.query(Transaction.type, func.coalesce(func.sum(Transaction.amount), 0))
-        .filter(Transaction.account_id == account_id)
-        .group_by(Transaction.type)
-        .all()
-    )
-    totals = {t: Decimal(str(v)) for t, v in rows}
-    return (
-        Decimal(str(account.opening_balance))
-        + totals.get("income", Decimal("0"))
-        - totals.get("expense", Decimal("0"))
-    )
+    from app.services.cash import cash_in_hand
+    return cash_in_hand(db, account.workspace_id)
 
 
 # --------------------------------------------------------------- accounts

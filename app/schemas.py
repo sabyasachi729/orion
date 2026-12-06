@@ -181,6 +181,11 @@ class TransactionIn(BaseModel):
     tags: list[str] = []
     raw_text: str | None = None
     source: str = "manual"
+    # The user agreed to borrow the shortfall: when this expense costs
+    # more than the cash in hand, create a liability for the shortfall
+    # and let the spend go through. Never set by the parser on its own —
+    # only by an explicit user choice in the dialog box or a form.
+    borrow_shortfall: bool = False
 
     @field_validator("amount")
     @classmethod
@@ -325,6 +330,10 @@ class AssetIn(BaseModel):
     # How many of the thing ("10 shares of Infosys", "2 phones").
     quantity: Decimal | None = None
     quantity_unit: str | None = None
+    # The user agreed to borrow the shortfall: when this purchase costs
+    # more than the cash in hand, create a liability for the shortfall
+    # and let the purchase go through. Only by explicit user choice.
+    borrow_shortfall: bool = False
 
 
 class LiabilityIn(BaseModel):
@@ -344,6 +353,10 @@ class InvestmentIn(BaseModel):
     current_price: Decimal = Field(ge=0)
     purchase_date: date | None = None
     notes: str | None = None
+    # The user agreed to borrow the shortfall: when this purchase costs
+    # more than the cash in hand, create a liability for the shortfall
+    # and let the purchase go through. Only by explicit user choice.
+    borrow_shortfall: bool = False
 
 
 class ValuationIn(BaseModel):

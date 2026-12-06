@@ -352,6 +352,12 @@ class Liability(Base):
     name: Mapped[str] = mapped_column(String(150), nullable=False)
     kind: Mapped[str] = mapped_column(String(30), default="loan", nullable=False)  # loan/credit_card/mortgage/other
     outstanding_amount: Mapped[float] = mapped_column(Numeric(19, 2), nullable=False)
+    # Did taking on this liability put cash in the user's hands? True for
+    # money borrowed from a person or a personal loan (cash to spend);
+    # False for a home/car loan (the money went to the seller) and for
+    # every liability recorded before this existed — old loans never
+    # retroactively inflate cash in hand.
+    cash_received: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     interest_rate: Mapped[float | None] = mapped_column(Numeric(5, 2))
     currency: Mapped[str] = mapped_column(String(3), default="INR", nullable=False)
     due_date: Mapped[date | None] = mapped_column(Date)

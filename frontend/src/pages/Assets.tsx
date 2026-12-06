@@ -29,6 +29,10 @@ export default function Assets() {
   const [deleting, setDeleting] = useState<{ kind: string; id: string; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A spend that costs more than the cash in hand is never saved as-is
+  // and never borrows on its own: this prompt asks the user, in plain
+  // words, whether to borrow exactly the shortfall and save it.
+  const [borrowPrompt, setBorrowPrompt] = useState<any | null>(null);
 
   // form fields
   const [name, setName] = useState('');
@@ -52,25 +56,35 @@ export default function Assets() {
   };
   useEffect(() => { load(); }, [workspace?.id]);
 
-  const resetForm = () => { setName(''); setKind('other'); setValue(''); setExtra(''); setDate(''); setNotes(''); setError(null); };
+  const resetForm = () => { setName(''); setKind('other'); setValue(''); setExtra(''); setDate(''); setNotes(''); setError(null); setBorrowPrompt(null); };
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  // `borrowShortfall` is only ever true after the user explicitly
+  // agreed to borrow the shortfall in the prompt below.
+  const submit = async (e?: React.FormEvent, borrowShortfall = false) => {
+    if (e) e.preventDefault();
     const v = parseFloat(value);
     if (!name.trim()) { setError('Give it a name.'); return; }
     if (!v || v <= 0) { setError('Enter a value greater than zero.'); return; }
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setBorrowPrompt(null);
     try {
       if (form === 'asset') {
-        await api.post('/assets', { name: name.trim(), kind, current_value: v, acquired_date: date || undefined, notes: notes.trim() || undefined });
+        await api.post('/assets', { name: name.trim(), kind, current_value: v, acquired_date: date || undefined, notes: notes.trim() || undefined, borrow_shortfall: borrowShortfall || undefined });
       } else if (form === 'liability') {
         await api.post('/liabilities', { name: name.trim(), kind, outstanding_amount: v, interest_rate: extra ? parseFloat(extra) : undefined, due_date: date || undefined, notes: notes.trim() || undefined });
       } else {
-        await api.post('/investments', { name: name.trim(), asset_type: kind, current_price: v, units: extra ? parseFloat(extra) : undefined, purchase_price: undefined, purchase_date: date || undefined, notes: notes.trim() || undefined });
+        await api.post('/investments', { name: name.trim(), asset_type: kind, current_price: v, units: extra ? parseFloat(extra) : undefined, purchase_price: undefined, purchase_date: date || undefined, notes: notes.trim() || undefined, borrow_shortfall: borrowShortfall || undefined });
       }
-      showToast('Saved.');
+      showToast(borrowShortfall ? `Saved — borrowed ${inr(parseFloat(borrowPrompt?.shortfall) || 0)} to cover the shortfall.` : 'Saved.');
       setForm(null); resetForm(); load();
-    } catch (err: any) { setError(err?.message || 'Could not save.'); } finally { setBusy(false); }
+    } catch (err: any) {
+      // Not enough cash in hand: offer to borrow the shortfall instead
+      // of saving something the user cannot pay for.
+      if (err?.detail?.code === 'not_enough_cash') {
+        setBorrowPrompt(err.detail);
+      } else {
+        setError(err?.message || 'Could not save.');
+      }
+    } finally { setBusy(false); }
   };
 
   const doDelete = async () => {
@@ -229,6 +243,24 @@ export default function Assets() {
             </div>
           </div>
           {error && <div className="px-4 py-3 rounded-xl bg-red-600/10 border border-red-600/30 text-red-600 dark:text-red-300 text-sm">{error}</div>}
+          {borrowPrompt && (
+            <div className="px-4 py-4 rounded-2xl bg-amber-500/10 border border-amber-500/40 text-sm">
+              <p className="font-bold text-amber-800 dark:text-amber-200">Not enough cash in hand</p>
+              <p className="text-[#24143D] dark:text-[#F5F3FF] mt-1">
+                {borrowPrompt.message || `You have ${inr(parseFloat(borrowPrompt.cash_in_hand) || 0)} cash in hand but this costs ${inr(parseFloat(borrowPrompt.amount) || 0)}.`}
+                {' '}Borrow {inr(parseFloat(borrowPrompt.shortfall) || 0)} to cover the shortfall and save it anyway?
+              </p>
+              <p className="text-xs text-[#6B6390] dark:text-[#C4B5FD] mt-1">
+                Borrowing creates a liability of {inr(parseFloat(borrowPrompt.shortfall) || 0)} — nothing is borrowed unless you press “Borrow &amp; save”.
+              </p>
+              <div className="flex flex-wrap gap-2 mt-3">
+                <button type="button" onClick={() => submit(undefined, true)} disabled={busy} className={btnPrimary}>
+                  {busy && <Loader2 size={16} className="animate-spin" />} Borrow {inr(parseFloat(borrowPrompt.shortfall) || 0)} &amp; save
+                </button>
+                <button type="button" onClick={() => setBorrowPrompt(null)} disabled={busy} className={btnGhost}>No, don't save it</button>
+              </div>
+            </div>
+          )}
           <div className="flex justify-end gap-2">
             <button type="button" className={btnGhost} onClick={() => setForm(null)}>Cancel</button>
             <button type="submit" disabled={busy} className={btnPrimary}>{busy && <Loader2 size={16} className="animate-spin" />} Save</button>

@@ -24,8 +24,13 @@ def dashboard(db: Session = Depends(get_db), workspace: Workspace = Depends(get_
     start = date(today.year, today.month, 1)
     budgets = budget_status(db, workspace.id, user.id, today)
     warnings = [b for b in budgets if b["warning"]]
+    from app.services.cash import cash_in_hand
     payload: dict = {
         "month": summary,
+        # Overall cash in hand, all-time — the money the user actually
+        # has to spend right now. This is not the month's figure: it can
+        # never go below zero, and it is what the spend rule protects.
+        "cash_in_hand": str(cash_in_hand(db, workspace.id)),
         "budgets": budgets,
         "budget_warnings": warnings,
         "top_expense_categories": analytics.category_breakdown(db, workspace.id, start, today, kind="expense")[:5],
