@@ -101,44 +101,29 @@ To stop it, press `Ctrl+C` in the PowerShell window.
 
 ## Email verification on sign-up
 
-Signing up creates your account, but you cannot sign in until you
-have proven the email is yours: ORION sends a 6-digit code to that
-email (or a link — both work for 30 minutes). Enter the code on the
-verify screen and you are in. With no email set up, the code is shown
-on the verify screen instead — that always works on a local install.
-If you signed in before and are asked to verify, use **Send a new
-code** on the verify screen; signing in stays blocked until then.
+Signing up creates your account on your own PC — the email is just
+your account name, and ORION sends nothing anywhere. To prove the
+account is yours, ORION shows a 6-digit code on the verify screen
+itself. It never leaves your PC, and it works for 30 minutes. Enter
+the code and you are in. If you signed in before and are asked to
+verify, use **Send a new code** on the verify screen; signing in stays
+blocked until then.
 
-## Password reset by email (optional)
+## Password reset (local)
 
-Running ORION on your own PC does **not** block sending mail. If
-you give ORION an email account to send from, it connects out to your mail
-provider just like any mail client, and forgot-password sends you a reset
-link. With nothing set up, forgot-password shows the 6-digit reset code on
-screen instead — that always works on a local install.
-
-To set up email (Gmail example):
-
-1. Turn on 2-Step Verification on your Google account.
-2. Create an **App Password**: Google Account → Security → App passwords →
-   pick "Mail", copy the 16-letter password.
-3. In your `.env` file, add:
-   ```text
-   SMTP_HOST=smtp.gmail.com
-   SMTP_PORT=587
-   SMTP_USER=you@gmail.com
-   SMTP_PASSWORD=your-16-letter-app-password
-   SMTP_FROM=you@gmail.com
-   SMTP_USE_TLS=true
-   ```
-   Use the App Password here — never your normal Gmail password.
-4. Restart ORION (`python start.py`). Forgot-password now emails the link.
-   The link points to `http://localhost:8000`, so it only opens on this PC.
+Forgot your password? Click **Forgot password?** on the sign-in page
+and enter your email. ORION shows a 6-digit reset code on screen —
+type it on the reset page with your new password and you are back in.
+The code works for 30 minutes, and a reset signs you out everywhere
+else. Nothing is sent anywhere: the code is made and shown on your own
+PC. Sending a real email instead is possible only if you set up your
+own mail account in `.env` — the app does not need it, and it is not
+part of the normal local setup.
 
 ## First steps inside the app
 
-1. Register with your name, email and a password, then verify your
-   email with the 6-digit code (see "Email verification on sign-up").
+1. Register with your name, email and a password, then verify with
+   the 6-digit code shown on screen (see "Email verification on sign-up").
 2. Create a workspace and pick its kind — **Personal**, **Joint** or **Business**
    (or Custom). For Joint, enter each member (name + relation). For a Business
    group, enter each member plus their equity share in % (must add up to 100).
@@ -209,12 +194,9 @@ npm run build
   `python scripts\setup_postgres.py` again.
 - **Port 8000 already in use** — another ORION is running; close it first.
 - **Forgot your password** — click **Forgot password?** on the sign-in page and
-  enter your email. Two ways back in:
-  - *Email set up* (see "Password reset by email" below): a reset link is
-    emailed to you. It works for 30 minutes.
-  - *No email set up*: the 6-digit reset code is shown on screen instead —
-    type it on the reset page with your new password. This always works
-    on a local install.
+  enter your email. The 6-digit reset code is shown on screen — type it on
+  the reset page with your new password (see "Password reset (local)" above).
+  This always works on a local install.
   You can also change your password any time from **Settings → Password**.
   A reset signs you out everywhere else. Your old password can never be
   recovered from the database — only a scrambled one-way hash is stored
