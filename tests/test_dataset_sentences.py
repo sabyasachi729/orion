@@ -513,7 +513,7 @@ def test_context_pairs_same_word_different_meaning():
           record_kind="asset", asset_kind="investment", asset_name="Jewellery")
     check("took a gold loan of 5 lakhs",
           None, "500000", None, "high", False,
-          record_kind="liability", liability_kind="loan", liability_name="Loan")
+          record_kind="liability", liability_kind="loan", liability_name="Gold loan")
     # Repaying a loan is an expense, never a new liability.
     check("loan repayment this month via Tata Capital", "expense", None, "EMI & Loan")
     check("PERSONAL LOAN EMI Axis Bank", "expense", None, "EMI & Loan")

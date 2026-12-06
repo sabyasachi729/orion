@@ -39,7 +39,19 @@ Golden rules:
    "gold loan" is a liability; "bank charges" is an expense but
    "deposited in bank" is a transfer. See tests/test_dataset_sentences.py
    for the coverage note.
-7. Giving money away is an expense (donations, gifts, tips, fines);
+7. Real-world entities are first-class: Indian and global companies and
+   their stocks, banks (HDFC, SBI, ICICI, Kotak, Axis, ...), brokers
+   (Zerodha, Groww, Upstox, ...), mutual funds and AMCs, crypto,
+   government schemes (PPF, NPS, EPF, Sukanya, NSC), insurers (LIC,
+   HDFC Life, ...), merchants (Amazon, Swiggy, Meesho, ...), telecom
+   (Jio, Airtel, Vi, BSNL), airlines and travel sites, and tax
+   (income tax, GST, TDS). The same entity changes meaning with the
+   verb and the context: "bought TCS shares" is an investment, "salary
+   from TCS" is income; "HDFC home loan" is a liability, "HDFC EMI"
+   is an expense, "moved ₹10,000 to HDFC" is a transfer; "Amazon
+   stocks" is an investment, "ordered from Amazon" is an expense.
+   See tests/test_parser_entities.py for the must-pass sentences.
+8. Giving money away is an expense (donations, gifts, tips, fines);
    lending money out is an ASSET (a receivable — "lent ₹3000 to Ravi"
    is money Ravi owes you), while someone lending TO you is a liability.
    A donation with no money in it ("donated blood") is not a money
@@ -83,13 +95,20 @@ INCOME_KEYWORDS: dict[str, list[tuple[str, int]]] = {
              ("pocket money", 3), ("gave", 1), ("donation", 2), ("birthday", 2)],
     "Freelance": [("freelance", 3), ("freelancing", 3), ("consulting", 3), ("consultancy", 3), ("gig", 2),
                   ("project payment", 3), ("contract work", 3), ("freelance work", 3),
-                  ("tuition", 2), ("tutoring", 3)],
+                  ("tuition", 2), ("tutoring", 3), ("upwork", 3), ("fiverr", 3)],
     "Interest": [("interest", 2), ("fd interest", 3), ("bank interest", 3),
                  ("savings interest", 3), ("interest received", 3),
-                 ("interest credited", 3)],
+                 ("interest credited", 3), ("interest from", 3)],
     "Dividend": [("dividend", 3)],
-    "Rental Income": [("rent received", 3), ("tenant", 2), ("house rent received", 3),
-                      ("rental income", 3)],
+    "Rental Income": [("rent received", 3), ("received rent", 3), ("tenant", 2),
+                      ("house rent received", 3), ("rental income", 3),
+                      ("rent from", 2), ("house rent income", 3)],
+    # Pension is its own kind of income ("got pension of 30000") — not
+    # salary, and not an investment: the money is paid TO you. Paying
+    # INTO a pension ("contributed to pension") is an investment asset
+    # instead, handled by the asset check before direction is decided.
+    "Pension": [("pension", 3), ("monthly pension", 3), ("retirement pension", 3),
+                ("epf pension", 3)],
     "Refund": [("refund", 3), ("cashback", 3), ("money back", 3), ("returned", 2),
                ("rebate", 3)],
     "Investment Income": [("sold shares", 3), ("stock profit", 3), ("profit from", 2),
@@ -102,7 +121,13 @@ INCOME_KEYWORDS: dict[str, list[tuple[str, int]]] = {
                           ("redeemed", 3), ("redemption", 3), ("matured", 3),
                           ("maturity", 3), ("fd", 2), ("fixed deposit", 2),
                           ("redeemed mutual fund", 3), ("fd matured", 3),
-                          ("investment returns", 3)],
+                          ("investment returns", 3),
+                          # Money coming back out of a broker or a
+                          # scheme ("withdrew ₹5000 from Zerodha",
+                          # "EPF withdrawal") is investment income.
+                          ("zerodha", 2), ("groww", 2), ("upstox", 2),
+                          ("angel one", 2), ("paytm money", 2),
+                          ("epf", 2), ("nsc", 2), ("sukanya", 2)],
 }
 
 EXPENSE_KEYWORDS: dict[str, list[tuple[str, int]]] = {
@@ -116,7 +141,7 @@ EXPENSE_KEYWORDS: dict[str, list[tuple[str, int]]] = {
                 ("buying a house", 3), ("down payment", 3),
                 ("apartment maintenance", 3), ("flat maintenance", 3),
                 ("plumber", 3), ("electrician", 3), ("decor", 2),
-                ("water purifier", 3)],
+                ("water purifier", 3), ("urban company", 3)],
     "Rent": [("rent", 2), ("rental", 2), ("house rent", 3), ("landlord", 3),
              ("apartment rent", 3), ("room rent", 3), ("monthly rent", 3),
              ("hostel", 2), (" pg ", 3), ("rentals", 3),
@@ -126,7 +151,8 @@ EXPENSE_KEYWORDS: dict[str, list[tuple[str, int]]] = {
                   ("supermarket", 3), ("bigbasket", 3), ("blinkit", 3), ("zepto", 3),
                   ("dmart", 3), ("grocery shopping", 3), ("ration", 2),
                   ("atta", 2), ("rice", 1), ("dal", 1), ("milk", 1),
-                  ("jiomart", 3), ("24seven", 3),
+                  ("jiomart", 3), ("24seven", 3), ("nature's basket", 3),
+                  ("reliance fresh", 3),
                   # A bare fruit is groceries ("bought apple for 200") —
                   # weight 1 only, so "Apple stocks" (an asset, checked
                   # first) and "Apple Pay" never win on this alone.
@@ -137,7 +163,9 @@ EXPENSE_KEYWORDS: dict[str, list[tuple[str, int]]] = {
                       ("food delivery", 3), ("snacks", 1), ("tea", 1),
                       ("dominos", 3), ("mcdonalds", 3), ("uber eats", 3),
                       ("shawarma", 3), ("subway", 3),
-                      ("chai", 2),
+                      ("chai", 2), ("kfc", 3), ("burger king", 3),
+                      ("pizza hut", 3), ("barbeque nation", 3), ("faasos", 3),
+                      ("behrouz", 3), ("cafe coffee day", 3), ("haldirams", 3),
                       # Tipping is money out ("tipped the waiter 500").
                       # Bare "tip" is deliberately NOT a keyword — "stock
                       # tips" is investment advice, not a tip to a waiter.
@@ -148,14 +176,26 @@ EXPENSE_KEYWORDS: dict[str, list[tuple[str, int]]] = {
                ("airfare", 3), ("hotel stay", 3), ("trip", 2), ("holiday", 2),
                ("vacation", 2), ("flight ticket", 3), ("railway", 2),
                ("train fare", 3), ("bus fare", 2), ("hotel", 2),
-               ("makemytrip", 3), ("airbnb", 3)],
+               ("makemytrip", 3), ("airbnb", 3), ("indigo", 3),
+               ("air india", 3), ("akasa", 3), ("spicejet", 3),
+               ("vistara", 3), ("irctc", 3), ("goibibo", 3), ("yatra", 3),
+               ("cleartrip", 3), ("redbus", 3), ("air asia", 3)],
     "Fuel": [("petrol", 3), ("fuel", 3), ("diesel", 3), ("cng", 3), ("gas refill", 3),
              ("gas", 2)],
     "Utilities": [("electricity", 3), ("electricity bill", 3), ("electric bill", 3),
                   ("water bill", 3), ("internet", 2), ("wifi", 2), ("broadband", 3),
                   ("gas bill", 3), ("mobile recharge", 3), ("phone bill", 3),
                   ("dth", 2), ("cylinder", 2), ("bill", 1), ("utilities", 3),
-                  ("bijli", 3), ("bijli bill", 3)],
+                  ("bijli", 3), ("bijli bill", 3),
+                  # Telecom brands and power suppliers, mined from the
+                  # Indian narration set (Airtel Postpaid, Tata Power,
+                  # Adani Electricity, ACT Fibernet). "vi" and "jio"
+                  # only match as whole words, so "video" and
+                  # "jiomart" never match them.
+                  ("jio", 3), ("airtel", 3), ("vi", 3), ("bsnl", 3),
+                  ("recharge", 2), ("tata power", 3),
+                  ("adani electricity", 3), ("act fibernet", 3),
+                  ("fibernet", 2)],
     # "bijli" is Hinglish for electricity ("spent 500 on bijli bill").
     "Shopping": [("shopping", 2), ("clothes", 2), ("shoes", 2), ("amazon", 3),
                  ("flipkart", 3), ("myntra", 3), ("dress", 2), ("t-shirt", 2),
@@ -166,17 +206,24 @@ EXPENSE_KEYWORDS: dict[str, list[tuple[str, int]]] = {
                  ("adidas", 2), ("ikea", 2), ("smartphone", 2),
                  ("shopped", 2), ("mall", 2), ("bag", 2), ("accessories", 2),
                  ("phone case", 3), ("reliance trends", 3),
-                 ("retail", 2), ("clothing", 3)],
+                 ("retail", 2), ("clothing", 3), ("meesho", 3), ("ajio", 3),
+                 ("snapdeal", 3), ("nykaa", 3), ("westside", 3),
+                 ("lifestyle", 3), ("decathlon", 3)],
     "Entertainment": [("movie", 2), ("movie ticket", 3), ("netflix", 3), ("spotify", 3),
                       ("prime video", 3), ("game", 1), ("concert", 3), ("cinema", 3),
                       ("ott", 2), ("streaming", 2), ("itunes", 2), ("entertainment", 3),
-                      ("ps5", 3), ("ps4", 3), ("playstation", 3), ("xbox", 3)],
+                      ("ps5", 3), ("ps4", 3), ("playstation", 3), ("xbox", 3),
+                      ("sony liv", 3), ("sonyliv", 3), ("pvr", 3),
+                      ("bookmyshow", 3), ("apple music", 3)],
     "Healthcare": [("doctor", 3), ("hospital", 3), ("medicine", 3), ("pharmacy", 3),
                    ("dentist", 3), ("clinic", 3), ("medical", 2), ("health checkup", 3),
                    ("blood test", 3), ("fever", 1), ("meds", 3), ("walgreens", 3),
                    ("painkiller", 3), ("painkillers", 3), ("vitamins", 2),
                    ("gym", 3), ("hair cut", 3), ("haircut", 3), ("salon", 3),
-                   ("pharmeasy", 3), ("practo", 3), ("med", 2)],
+                   ("pharmeasy", 3), ("practo", 3), ("med", 2),
+                   ("1mg", 3), ("netmeds", 3), ("medplus", 3),
+                   ("apollo pharmacy", 3), ("apollo hospitals", 3),
+                   ("fortis", 3), ("cult.fit", 3), ("cultfit", 3)],
     # "med" is chat shorthand for medicine ("spent 300 on med") — the
     # stem matcher needs a word boundary, so "medical" never matches it.
     "Education": [("course", 2), ("tuition", 3), ("school fee", 3), ("college fee", 3),
@@ -184,16 +231,26 @@ EXPENSE_KEYWORDS: dict[str, list[tuple[str, int]]] = {
                   ("college fees", 3), ("tuition fee", 3), ("coaching", 2),
                   ("books", 2), ("book", 1), ("novel", 2), ("novels", 2),
                   ("textbook", 2), ("textbooks", 2), ("bookstore", 3),
-                  ("college tuition", 3), ("academy", 2)],
+                  ("college tuition", 3), ("academy", 2), ("vedantu", 3),
+                  ("byju", 3), ("byjus", 3), ("cuemath", 3), ("unacademy", 3),
+                  ("physics wallah", 3), ("kidzee", 3), ("eurokids", 3)],
     "Subscriptions": [("subscription", 3), ("membership", 2), ("hotstar", 3),
                       ("youtube premium", 3), ("prime membership", 3),
                       ("netflix subscription", 4), ("spotify premium", 4),
                       ("netflix", 2), ("spotify", 2)],
     "Insurance": [("insurance", 3), ("insurance premium", 3),
-                  ("allianz", 3), ("bajaj allianz", 3), ("prudential", 3)],
+                  ("allianz", 3), ("bajaj allianz", 3), ("prudential", 3),
+                  # Insurers by name, mined from the Indian narration
+                  # set (LIC Premium, HDFC Life, ICICI Prudential).
+                  # "lic" only matches as a whole word, so "policy"
+                  # and "public" never match it.
+                  ("lic", 3), ("hdfc life", 3), ("sbi life", 3),
+                  ("life insurance", 3), ("health insurance", 3),
+                  ("term insurance", 3), ("car insurance", 3),
+                  ("bike insurance", 3), ("max life", 3), ("tata aig", 3)],
     "EMI & Loan": [("emi", 3), ("loan payment", 3), ("credit card bill", 3),
                    ("card bill", 3), ("loan emi", 3), ("home loan", 3),
-                   ("home loan emi", 3), ("car loan", 3),
+                   ("home loan emi", 3), ("car loan", 3), ("bajaj finserv", 3),
                    # Interest PAID is an expense ("interest received" is
                    # income — the direction words decide which table wins).
                    ("interest paid", 3), ("interest", 2),
@@ -202,13 +259,20 @@ EXPENSE_KEYWORDS: dict[str, list[tuple[str, int]]] = {
                    ("paid back", 2)],
     "Transport": [("auto", 2), ("rickshaw", 3), ("metro card", 3), ("parking", 2),
                   ("toll", 2), ("bus", 3), ("car", 2), ("driver", 2), ("ride", 2),
-                  ("taxi fare", 3), ("ticket", 2)],
+                  ("taxi fare", 3), ("ticket", 2), ("fastag", 3), ("rapido", 3)],
     # Fines come BEFORE Bank Charges in this table on purpose: a bare
     # "penalty" is a fine, while "minimum balance penalty" still lands
     # in Bank Charges because "minimum balance" (3) out-scores it there.
     "Fines & Fees": [("fine", 3), ("fined", 3), ("penalty", 3),
                      ("challan", 3), ("traffic fine", 3), ("parking fine", 3),
                      ("late fee", 3), ("court fee", 3)],
+    # Money paid to the government: income tax, GST, TDS, property
+    # tax. "tax" only matches as a whole word, so "taxi" never matches
+    # it. A tax REFUND is income, not this — the direction check
+    # handles "tax refund" before the category is scored.
+    "Tax": [("income tax", 3), ("gst", 3), ("tds", 3), ("property tax", 3),
+            ("professional tax", 3), ("road tax", 3),
+            ("capital gains tax", 3), ("service tax", 3), ("tax", 2)],
     "Bank Charges": [("bank charges", 3), ("transfer fee", 3), ("card payment fee", 3),
                      ("atm fee", 3), ("annual fee", 3), ("late fee", 3),
                      ("exchange charge", 3), ("transaction fee", 3),
@@ -216,7 +280,7 @@ EXPENSE_KEYWORDS: dict[str, list[tuple[str, int]]] = {
                      ("penalty", 2), ("exchange rate", 2), ("minimum balance", 3),
                      # A bank's own "penalty charge" (late payment fee,
                      # SMS alert charges) is a bank charge, not a fine.
-                     ("penalty charge", 3)],
+                     ("penalty charge", 3), ("gst on bank charges", 3)],
     "Investments": [("invested", 3), ("investment", 2), ("stocks", 2), ("shares", 2),
                     ("stock", 2), ("share", 2), ("crypto", 2), ("bitcoin", 2),
                     ("mutual fund", 3), ("sip", 3), ("fixed deposit", 3), ("gold", 2),
@@ -255,6 +319,8 @@ EXPENSE_SIGNALS = [
     "gave to", "sent to", "transferred to", "ordered", "cost", "invested",
     "withdrew", "withdraw", "charged", "deducted", "charge",
     "repay", "ticket", "membership", "direct debit", "standing order",
+    # Booking something is money out ("booked a flight", "booked a cab").
+    "booked", "booking",
     # Giving money away: "donated", "donation", "tithe", "zakat".
     # "fine"/"tip" are matched by word-boundary checks in
     # _detect_direction instead — "fine" hides inside "I'm fine" and
@@ -298,7 +364,29 @@ _ASSET_NOUNS: dict[str, list[tuple[str, int]]] = {
                    ("debentures", 3), ("debenture", 3),
                    ("fixed deposit", 3), ("fd", 2), ("recurring deposit", 3),
                    ("rd", 2), ("ppf", 3), ("nps", 3), ("ulip", 3),
-                   ("sovereign gold bond", 3)],
+                   ("sovereign gold bond", 3),
+                   # More crypto, mined from real usage: ripple and
+                   # litecoin were named by the extractor but never
+                   # matched as nouns, so "bought ripple" fell through
+                   # to an expense.
+                   ("ripple", 3), ("litecoin", 3), ("cardano", 3),
+                   ("polygon", 3), ("chainlink", 3), ("avalanche", 3),
+                   ("usdt", 3), ("tether", 3), ("shiba inu", 3),
+                   ("gold etf", 3), ("silver etf", 3),
+                   # Government savings schemes: putting money into one
+                   # is buying an investment, not spending it.
+                   ("sukanya samriddhi", 3), ("sukanya", 3), ("nsc", 3),
+                   ("national savings certificate", 3), ("epf", 3),
+                   ("ssy", 2), ("scss", 2),
+                   ("senior citizen savings scheme", 3),
+                   ("kisan vikas patra", 3), ("kvp", 2),
+                   ("reit", 3), ("invit", 3), ("nifty", 2), ("sensex", 2),
+                   # A pension contribution is money put aside for later
+                   # ("contributed to pension") — an investment asset.
+                   # Money coming IN as pension is income instead; the
+                   # asset check only fires on a buying/contributing
+                   # verb, so "got pension" still reads as income.
+                   ("pension", 2)],
     "other": [("phone", 3), ("mobile", 2), ("laptop", 3), ("computer", 3),
               ("tv", 3), ("television", 3), ("fridge", 3), ("refrigerator", 3),
               ("washing machine", 3), ("furniture", 3), ("sofa", 3), ("camera", 3),
@@ -317,9 +405,10 @@ _ASSET_BLOCKERS = (
 # Extra blockers that apply only to investment assets: paying for advice,
 # tips or charges around an investment is an expense, not the investment
 # itself ("paid ₹500 for stock tips", "₹200 brokerage charges", "paid
-# ₹1000 for investment advice").
+# ₹1000 for investment advice", "paid Zerodha brokerage").
 _INVESTMENT_BLOCKERS = (
     "subscription", "advisory", "advice", "tips", "charges", "fee", "tax", "premium",
+    "brokerage",
 )
 
 # Liability triggers: taking on debt. An EMI *payment* is an expense, never
@@ -328,6 +417,30 @@ _INVESTMENT_BLOCKERS = (
 _TRANSFER_DESTINATIONS = (
     "savings", "my account", "my other account", "wallet", "bank account",
     "fixed deposit", "fd",
+)
+
+# Real banks, for moving money to your own account at one of them:
+# "moved ₹10,000 to HDFC", "transferred ₹5000 to my SBI account".
+# Only the move/transfer verbs use these — "paid ₹5000 to HDFC" stays
+# an expense (an EMI or a bill), and a sentence that also says emi,
+# loan, bill, payment or premium is never treated as a transfer.
+_BANK_NAMES = (
+    "hdfc", "sbi", "icici", "kotak", "axis", "pnb", "bob",
+    "bank of baroda", "canara", "union bank", "yes bank", "idfc",
+    "indusind", "federal bank", "rbl", "bandhan", "standard chartered",
+    "citi", "hsbc", "bank of india", "central bank", "uco", "iob",
+    "indian overseas bank", "karur vysya", "south indian bank",
+    "tamilnad mercantile", "dbs", "punjab national bank",
+)
+
+# Investment platforms (brokers): putting money INTO one is buying an
+# investment ("added ₹5000 to Zerodha", "transferred ₹5000 to Groww"),
+# and taking money OUT of one is income ("withdrew ₹5000 from Zerodha").
+_BROKERS = (
+    "zerodha", "groww", "upstox", "angel one", "angel broking",
+    "icici direct", "hdfc securities", "kotak securities",
+    "paytm money", "etmoney", "motilal oswal", "sharekhan", "5paisa",
+    "dhan", "fyers",
 )
 
 # Words that are never a payee (common nouns / verbs the "from/to/at" patterns
@@ -1234,6 +1347,10 @@ def _detect_direction(low: str, payee: str | None = None) -> tuple[str | None, s
         income_hits.append("win")
     if re.search(r"\bemi\b", low):
         expense_hits.append("emi")
+    # "pension" as a whole word only — it hides inside "suspension",
+    # and a car suspension repair is an expense, not income.
+    if re.search(r"\bpension\b", low):
+        income_hits.append("pension")
     # Word-boundary signals that must never match inside another word:
     # "deposit" (but a security deposit is money OUT), "dividend" (but
     # dividend tax is money OUT), "tip" (but "stock tips" is advice and
@@ -1250,6 +1367,14 @@ def _detect_direction(low: str, payee: str | None = None) -> tuple[str | None, s
     elif re.search(r"\bfine\b", low) and re.search(
             r"\b(paid|pay|got|charged|deducted|imposed)\b", low):
         expense_hits.append("fine")
+    # Tax: "income tax" is money out even though it contains the word
+    # "income" (an income signal), and GST is money out too — but a
+    # tax or GST refund is money back in, so refunds are checked first.
+    if re.search(r"\b(tax|gst)\b.{0,20}\brefund\b", low) or re.search(
+            r"\brefund\b.{0,20}\b(tax|gst)\b", low):
+        return "income", "a tax refund was received"
+    if "income tax" in low or re.search(r"\bgst\b", low):
+        return "expense", "tax was paid"
     if "got" in low:
         # "got" counts as income when the money itself follows it — a
         # currency mark, a digit, or an amount in words ("got a lakh",
@@ -1338,8 +1463,9 @@ def _detect_direction(low: str, payee: str | None = None) -> tuple[str | None, s
     # (Withdrawing from an ATM is a transfer, and the transfer check runs
     # before this; a bare "withdrew ₹5000" stays an expense.)
     if re.search(r"\b(withdrew|withdraw\w*)\b", low) and re.search(
-            r"\b(fd|rd|ppf|nps|mutual fund|sip|etf|bond|gold|shares?|stocks?|"
-            r"crypto|bitcoin|investment)\b", low):
+            r"\b(fd|rd|ppf|nps|epf|nsc|sukanya|mutual fund|sip|etf|bond|gold|"
+            r"shares?|stocks?|crypto|bitcoin|investment|zerodha|groww|"
+            r"upstox|angel one|paytm money|etmoney)\b", low):
         return "income", "it sounds like money coming back from an investment"
     # "Consulting fee received" / "payment received" is money coming in —
     # even though "fee" alone is an expense word. A bare "bill received"
@@ -1400,6 +1526,16 @@ def _detect_liability(low: str, payee: str | None) -> tuple[str | None, str | No
         return "mortgage", "Home loan"
     if "car loan" in low:
         return "loan", "Car loan"
+    if "bike loan" in low or "two wheeler loan" in low or "two-wheeler loan" in low:
+        return "loan", "Bike loan"
+    if "gold loan" in low:
+        return "loan", "Gold loan"
+    if "loan against property" in low:
+        return "loan", "Loan against property"
+    if "loan against" in low:
+        return "loan", "Loan"
+    if "overdraft" in low:
+        return "loan", "Overdraft"
     if "personal loan" in low:
         return "loan", "Personal loan"
     if "education loan" in low:
@@ -1413,7 +1549,8 @@ def _detect_liability(low: str, payee: str | None) -> tuple[str | None, str | No
     return "loan", "Loan"
 
 
-_CRYPTO_NAMES = {"btc": "Bitcoin", "eth": "Ethereum"}
+_CRYPTO_NAMES = {"btc": "Bitcoin", "eth": "Ethereum", "usdt": "USDT",
+                 "shiba inu": "Shiba Inu"}
 
 # Words that can never be part of a company/scheme name after "at"/"in"
 # ("invested 1 lakh at Infosys" -> Infosys; "invested in gold" is caught
@@ -1428,7 +1565,8 @@ _COMPANY_STOPWORDS = {
 _COMPANY_ACRONYMS = {
     "sbi", "hdfc", "icici", "nse", "bse", "nifty", "sensex", "tcs", "ppf",
     "nps", "fd", "rd", "mf", "sip", "etf", "ulip", "upi", "neft", "imps",
-    "itc", "lt", "sbi", "rbi",
+    "itc", "lt", "sbi", "rbi", "lic", "hcl", "wipro", "epf", "nsc", "ssy",
+    "uti", "idfc", "kotak", "axis", "pnb", "bob",
 }
 
 
@@ -1451,11 +1589,43 @@ def _extract_investment_company(low: str) -> str | None:
         w.upper() if w in _COMPANY_ACRONYMS else w.capitalize() for w in words)
 
 
+# Words that are never part of a company name at the START of the
+# words before an investment noun ("bought reliance shares" is
+# Reliance, not "Bought Reliance"; "bought 10 shares" has no company).
+_COMPANY_LEAD_STOP = {
+    "bought", "buy", "buying", "purchased", "purchase", "purchasing",
+    "invested", "invest", "investing", "got", "paid", "pay", "sold", "sell",
+    "the", "a", "an", "my", "some", "few", "all", "more", "of", "in", "at",
+    "for", "and", "to", "on", "with", "from", "by", "per",
+}
+
+
+def _company_before(low: str, noun_start: int) -> str | None:
+    """Company words right before an investment noun, typed in lowercase:
+    "bought reliance shares" -> "Reliance", "bought tata motors shares"
+    -> "Tata Motors". A leading verb or filler is never part of the
+    company, and a number never is ("bought 10 shares" has no company
+    at all). At most two words — a company name, not the whole sentence."""
+    words: list[str] = []
+    for w in reversed(low[:noun_start].strip().split()):
+        if w in _COMPANY_LEAD_STOP or w.isdigit():
+            break
+        words.append(w)
+        if len(words) == 2:
+            break
+    words.reverse()
+    if not words:
+        return None
+    return " ".join(
+        w.upper() if w in _COMPANY_ACRONYMS else w.capitalize() for w in words)
+
+
 def _extract_investment_name(raw: str, low: str) -> str | None:
     """The security that was bought, for the asset's name: "Apple stocks",
     "Bitcoin", "SBI mutual fund", "Fixed deposit", "SIP". Falls back to
     None (the caller then uses the plain noun)."""
-    m = re.search(r"\b(bitcoin|ethereum|dogecoin|solana|ripple|litecoin|btc|eth)\b", low)
+    m = re.search(r"\b(bitcoin|ethereum|dogecoin|solana|ripple|litecoin|btc|eth|"
+                  r"cardano|polygon|chainlink|avalanche|usdt|tether|shiba inu)\b", low)
     if m:
         return _CRYPTO_NAMES.get(m.group(1), m.group(1).capitalize())
     m = re.search(
@@ -1467,16 +1637,41 @@ def _extract_investment_name(raw: str, low: str) -> str | None:
         r"\bshares?\s+of\s+([A-Z][A-Za-z0-9&]+(?:\s+[A-Z][A-Za-z0-9&]+)?)", raw)
     if m:
         return f"{m.group(1)} shares"
+    # The same, typed in lowercase ("bought shares of reliance").
+    m = re.search(
+        r"\bshares?\s+of\s+([a-z]{2,}(?:\s+[a-z]{2,})?)\b", low)
+    if m:
+        words = m.group(1).split()
+        while words and words[0] in _COMPANY_LEAD_STOP:
+            words = words[1:]
+        if words:
+            company = " ".join(
+                w.upper() if w in _COMPANY_ACRONYMS else w.capitalize()
+                for w in words)
+            return f"{company} shares"
     m = re.search(
         r"\b([A-Z][A-Za-z0-9&]+(?:\s+[A-Z][A-Za-z0-9&]+)?)\s+(stocks|shares|stock|share|equity)\b",
         raw)
     if m:
         return f"{m.group(1)} {m.group(2).lower()}"
+    # The same company name, typed in lowercase ("bought reliance
+    # shares", "bought tata motors shares") — the Title Case patterns
+    # above cannot see it, so take the words right before the noun.
+    m = re.search(r"\b(shares|stocks|stock|share|equity)\b", low)
+    if m:
+        company = _company_before(low, m.start())
+        if company:
+            return f"{company} {m.group(1).lower()}"
     m = re.search(
         r"\b([A-Z][A-Za-z0-9&]+(?:\s+[A-Z][A-Za-z0-9&]+)?)\s+(mutual fund|index fund)\b",
         raw)
     if m:
         return f"{m.group(1)} {m.group(2).lower()}"
+    m = re.search(r"\b(mutual fund|index fund)\b", low)
+    if m:
+        company = _company_before(low, m.start())
+        if company:
+            return f"{company} {m.group(1)}"
     m = re.search(
         r"\bsip\s+(?:for|in|of)\s+([A-Z][A-Za-z0-9&]+(?:\s+[A-Z][A-Za-z0-9&]+)?)",
         raw, re.IGNORECASE)
@@ -1497,6 +1692,23 @@ def _extract_investment_name(raw: str, low: str) -> str | None:
     company = _extract_investment_company(low)
     if company:
         return company
+    # Government savings schemes, by name.
+    if "sukanya" in low:
+        return "Sukanya Samriddhi"
+    if re.search(r"\bnsc\b", low):
+        return "NSC"
+    if re.search(r"\bepf\b", low):
+        return "EPF"
+    if re.search(r"\bssy\b", low):
+        return "Sukanya Samriddhi"
+    if re.search(r"\bscss\b", low):
+        return "Senior Citizen Savings Scheme"
+    if "kisan vikas patra" in low or re.search(r"\bkvp\b", low):
+        return "Kisan Vikas Patra"
+    if re.search(r"\breit\b", low):
+        return "REIT"
+    if re.search(r"\binvit\b", low):
+        return "InvIT"
     if "fixed deposit" in low or re.search(r"\bfd\b", low):
         return "Fixed deposit"
     if "recurring deposit" in low or re.search(r"\brd\b", low):
@@ -1513,6 +1725,14 @@ def _extract_investment_name(raw: str, low: str) -> str | None:
         return "Mutual fund"
     if "index fund" in low:
         return "Index fund"
+    # A named ETF keeps its name ("Gold ETF", "Nifty ETF") — a bare
+    # "ETF" is the only case that stays generic.
+    m = re.search(r"\b(gold|silver|nifty|sensex)\s+etf\b", low)
+    if m:
+        return f"{m.group(1).capitalize()} ETF"
+    m = re.search(r"\b([a-z]{2,})\s+etf\b", low)
+    if m and m.group(1) not in ("an", "the", "my", "a", "one"):
+        return f"{m.group(1).capitalize()} ETF"
     if re.search(r"\betf\b", low):
         return "ETF"
     if "gold" in low:
@@ -1605,6 +1825,26 @@ def _detect_asset(low: str, raw: str) -> tuple[str | None, str | None]:
                 return None, None
             company = _extract_investment_company(low)
             return "investment", company or "Investment"
+        # Putting money into a broker is buying an investment, not
+        # spending it ("added ₹5000 to Zerodha", "transferred ₹5000
+        # to Groww", "moved ₹10000 to Upstox"). Taking money OUT of a
+        # broker ("from Zerodha") is not a purchase — the direction
+        # check reads it as money coming back. Paying a broker for
+        # advice or charges ("Zerodha brokerage") is an expense, not
+        # the investment itself.
+        for broker in _BROKERS:
+            if re.search(rf"(?<!\w){re.escape(broker)}(?!\w)", low):
+                if re.search(rf"\bfrom\s+{re.escape(broker)}\b", low):
+                    return None, None
+                if any(re.search(rf"(?<!\w){re.escape(b)}(?!\w)", low)
+                       for b in _INVESTMENT_BLOCKERS):
+                    return None, None
+                if re.search(
+                        r"\b(add\w*|transfer\w*|mov\w*|deposit\w*|put|"
+                        r"park\w*|invest\w*|paid|pay)\b", low):
+                    return "investment", " ".join(
+                        w.upper() if w in _COMPANY_ACRONYMS else w.capitalize()
+                        for w in broker.split())
         return None, None
     kind, noun, _weight = best
     nounless = re.sub(_stem_pattern(noun), " ", low, count=1)
@@ -1623,6 +1863,11 @@ def _detect_asset(low: str, raw: str) -> tuple[str | None, str | None]:
         if kind != "investment" or not re.search(
                 r"\b(paid|sip|open\w*|start\w*|deposit\w*|contribut\w*|"
                 r"put|park\w*|invest\w*)\b", low):
+            return None, None
+        # Taking money OUT of an investment is not buying it ("paid
+        # ₹5000 as EPF withdrawal", "withdrew from my mutual fund") —
+        # the direction check reads it as income instead.
+        if re.search(r"\bwithdraw\w*\b", low):
             return None, None
     if kind == "investment":
         if any(re.search(rf"(?<!\w){re.escape(b)}(?!\w)", low)
@@ -1663,7 +1908,17 @@ def _detect_transfer(low: str) -> bool:
     rest = re.sub(
         r"\bfrom\s+(savings|my account|my other account|wallet|bank account|"
         r"fixed deposit|fd)\b", " ", rest)
-    return any(d in rest for d in _TRANSFER_DESTINATIONS)
+    if any(d in rest for d in _TRANSFER_DESTINATIONS):
+        return True
+    # Moving money to your own account at a named bank ("moved ₹10000
+    # to HDFC", "transferred ₹5000 to my SBI account") is a transfer
+    # too — but only when nothing says it is a payment: an EMI, a loan,
+    # a bill or a premium going to a bank is money out, not a transfer.
+    if not re.search(r"\b(emi|loan|bill|payment|premium|due|repay)\b", low):
+        if any(re.search(rf"(?<!\w){re.escape(b)}(?!\w)", rest)
+               for b in _BANK_NAMES):
+            return True
+    return False
 
 
 def _score_categories(low: str, kind: str, db: Session, workspace_id: str) -> list[tuple[str, int]]:
@@ -3304,6 +3559,7 @@ def get_or_create_category(db: Session, workspace_id: str, kind: str, name: str)
         "EMI & Loan": "#fb7185", "Transport": "#2dd4bf", "Other Expense": "#fca5a5",
         "Housing": "#b45309", "Investments": "#f59e0b",
         "Donations": "#ea580c", "Gifts": "#f472b6", "Fines & Fees": "#dc2626",
+        "Tax": "#991b1b", "Pension": "#15803d",
     }
     cat = Category(
         workspace_id=workspace_id,
